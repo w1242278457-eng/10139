@@ -13,7 +13,7 @@
               <p style="font-weight: 600; font-size: 22px">
                 番名:
                 <span style="color: var(--el-color-primary)">
-                  {{ videoInfo.opusName }}
+                  {{ getSafeOpusName(videoInfo) }}
                 </span>
               </p>
               <div style="display: flex">
@@ -21,15 +21,16 @@
                 <div>
                   <p style="font-size: 14px;max-height: 100px;overflow-y: scroll;">
                     标签：
-                    <el-tag effect="dark" v-for="tag in videoInfo.aniTagList" :key="tag.id"
+                    <el-tag effect="dark" v-for="tag in (videoInfo.aniTagList || [])" :key="tag.id"
                       style="margin: 0 3px 3px 0;">
                       {{ tag.tagName ? tag.tagName : '...' }}
                     </el-tag>
+                    <span v-if="!videoInfo.aniTagList || videoInfo.aniTagList.length === 0">无</span>
                   </p>
                   <p style="font-size: 14px">
                     番组计划：
-                    <el-link @click="onOpenDetail(videoInfo.detailInfoUrl)">
-                      {{ `https://bgm.tv/${videoInfo.detailInfoUrl}` }}
+                    <el-link @click="onOpenDetail(videoInfo.detailInfoUrl)" :disabled="!videoInfo.detailInfoUrl">
+                      {{ videoInfo.detailInfoUrl ? `https://bgm.tv/${videoInfo.detailInfoUrl}` : '无' }}
                     </el-link>
                   </p>
                   <p style="font-size: 14px">
@@ -96,6 +97,22 @@ const toPlayerView = (anime: any) => {
       time: 0
     }
   });
+};
+
+const getSafeOpusName = (videoInfo: any) => {
+  if (!videoInfo) {
+    return '未知番剧';
+  }
+  if (videoInfo.opusName && videoInfo.opusName.trim() !== '') {
+    return videoInfo.opusName;
+  }
+  if (videoInfo.nameCn && videoInfo.nameCn.trim() !== '') {
+    return videoInfo.nameCn;
+  }
+  if (videoInfo.nameOriginal && videoInfo.nameOriginal.trim() !== '') {
+    return videoInfo.nameOriginal;
+  }
+  return '未知番剧';
 };
 </script>
 

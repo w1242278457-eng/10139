@@ -473,19 +473,89 @@ public class MiKanRss {
                     qbApiUtils.delete(info.getHash());
                     continue;
                 }
+                
+                String folderName = FileUtil.file(info.getSavePath()).getName();
+                log.info("doRenameBtV2 >>>>> folderName: {}", folderName);
+                
                 // 用qb工具重命名操作（做种的时候qb占用资源没法外部操作）
                 String relativePath = StrUtil.replace(info.getContentPath(), info.getSavePath() + fileSeparator, "");
                 String msg = qbApiUtils.renameFile(info.getHash(), info.getName(), relativePath);
                 log.info("doRenameBtV2 >>>>> call qb renameFile api, msg: {}", msg);
-                // 通知
-                String opusName = FileUtil.file(info.getSavePath()).getName();
-                AniOpus aniOpus = aniOpusService.loadByNameCn(opusName);
-                doNotifyCatchEx(aniOpus, file);
+                
+                // 查找对应的番剧记录
+                AniOpus aniOpus = findOpusByFolderName(folderName);
+                if (aniOpus != null) {
+                    doNotifyCatchEx(aniOpus, file);
+                } else {
+                    log.warn("doRenameBtV2 >>>>> 未找到对应的番剧记录，folderName: {}", folderName);
+                }
 
             } catch (Exception ex) {
                 log.error("doRenameBtV2 >>>>> 重命名失败，作品：{}，errorMsg：{}", info.getName(), ex.getMessage(), ex);
             }
         }
+    }
+
+    /**
+     * 根据目录名查找对应的番剧记录
+     * 目录名格式：{清洗后的标题}_{ID} 或 旧格式 {nameCn}
+     *
+     * @param folderName 目录名
+     * @return 对应的番剧记录，如果找不到则返回null
+     */
+    private AniOpus findOpusByFolderName(String folderName) {
+        if (StrUtil.isBlank(folderName)) {
+            log.warn("findOpusByFolderName >>>>> folderName is blank");
+            return null;
+        }
+
+        // 1. 优先尝试从目录名中提取 ID（新格式：标题_ID）
+        BigInteger opusId = TitleUtils.extractIdFromFolderName(folderName);
+        if (opusId != null) {
+            try {
+                AniOpus opus = aniOpusService.loadById(opusId);
+                if (opus != null) {
+                    log.info("findOpusByFolderName >>>>> 通过ID找到作品: id={}, title={}", 
+                            opusId, TitleUtils.getSafeDisplayTitle(opus));
+                    return opus;
+                }
+            } catch (BusinessException e) {
+                log.warn("findOpusByFolderName >>>>> 通过ID查询失败: id={}, msg={}", opusId, e.getMessage());
+            }
+        }
+
+        // 2. 尝试用完整目录名作为 nameCn 查询（兼容旧数据）
+        try {
+            AniOpus opus = aniOpusService.loadByNameCn(folderName);
+            if (opus != null) {
+                log.info("findOpusByFolderName >>>>> 通过nameCn找到作品: folderName={}", folderName);
+                return opus;
+            }
+        } catch (BusinessException e) {
+            log.debug("findOpusByFolderName >>>>> 通过nameCn查询失败: folderName={}, msg={}", folderName, e.getMessage());
+        }
+
+        // 3. 尝试从目录名中移除 ID 后缀后再查询
+        if (opusId != null) {
+            int lastUnderscore = folderName.lastIndexOf('_');
+            if (lastUnderscore > 0) {
+                String nameWithoutId = folderName.substring(0, lastUnderscore);
+                if (StrUtil.isNotBlank(nameWithoutId)) {
+                    try {
+                        AniOpus opus = aniOpusService.loadByNameCn(nameWithoutId);
+                        if (opus != null) {
+                            log.info("findOpusByFolderName >>>>> 通过移除ID后的nameCn找到作品: nameWithoutId={}", nameWithoutId);
+                            return opus;
+                        }
+                    } catch (BusinessException e) {
+                        log.debug("findOpusByFolderName >>>>> 通过移除ID后的nameCn查询失败: nameWithoutId={}", nameWithoutId);
+                    }
+                }
+            }
+        }
+
+        log.warn("findOpusByFolderName >>>>> 所有查询方式都失败，folderName: {}", folderName);
+        return null;
     }
 
     /**
@@ -505,7 +575,13 @@ public class MiKanRss {
 
                     Map<String, List<AniVideoVO.Media>> medias = aniOpusService.getMedias(files);
                     List<AniVideoVO.Media> mediaList = medias.get("mediaList");
-                    boolean equalled = ObjUtil.equal(String.valueOf(mediaList.size()), aniOpus.getEpisodes());
+                    
+                    int mediaCount = 0;
+                    if (mediaList != null) {
+                        mediaCount = mediaList.size();
+                    }
+                    
+                    boolean equalled = ObjUtil.equal(String.valueOf(mediaCount), aniOpus.getEpisodes());
                     log.info("doCloseSubscribe >>> [{}]files: {}/{}, flag: {}", safeDisplayName, files.length, aniOpus.getEpisodes(), equalled);
 
                     if (equalled) {
