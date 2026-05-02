@@ -4,7 +4,7 @@
     <div class="a-video-wrap-left">
       <div class="a-video-card">
         <h2 class="a-video-title">
-          {{ videoInfo.nameCn }} 第{{ currentNum }}集
+          {{ getSafeTitle(videoInfo) }} 第{{ currentNum || '0' }}集
         </h2>
         <div id="dplayer" class="player"/>
       </div>
@@ -23,7 +23,7 @@
             <p style="font-weight: 600; font-size: 22px">
               番名:
               <span style="color: var(--el-color-primary)">
-                  {{ videoInfo.nameCn }}
+                  {{ getSafeTitle(videoInfo) }}
                 </span>
             </p>
             <div style="display: flex">
@@ -31,7 +31,7 @@
                 <p style="font-size: 14px">
                   原名:
                   <span style="color: #909399">
-                  {{ videoInfo.nameOriginal }}
+                  {{ videoInfo.nameOriginal || '-' }}
                 </span>
                 </p>
                 <p style="font-size: 14px; max-width: 220px">
@@ -57,17 +57,17 @@
                 </p>
                 <p style="font-size: 14px">
                   番组计划：
-                  <el-link @click="onOpenDetail(videoInfo.detailInfoUrl)">
-                    {{ `https://bgm.tv/${videoInfo.detailInfoUrl}` }}
+                  <el-link @click="onOpenDetail(videoInfo.detailInfoUrl)" :disabled="!videoInfo.detailInfoUrl">
+                    {{ videoInfo.detailInfoUrl ? `https://bgm.tv/${videoInfo.detailInfoUrl}` : '无' }}
                   </el-link>
                 </p>
                 <p style="font-size: 14px">
                   放送日期：
-                  <el-text class="mx-1" type="info">{{ videoInfo.launchStart }}</el-text>
+                  <el-text class="mx-1" type="info">{{ videoInfo.launchStart || '-' }}</el-text>
                 </p>
                 <p style="font-size: 14px">
                   放送星期：
-                  <el-text class="mx-1" type="info">{{ videoInfo.deliveryWeek }}</el-text>
+                  <el-text class="mx-1" type="info">{{ videoInfo.deliveryWeek || '-' }}</el-text>
                 </p>
               </div>
             </div>
@@ -123,7 +123,7 @@
           </el-form-item>
           <el-form-item label="番剧话数：">
             <el-tooltip content="该数据来自bangumi">
-              <el-tag effect="dark" type="success">共{{ videoInfo.episodes }}话</el-tag>
+              <el-tag effect="dark" type="success">共{{ videoInfo.episodes || '-' }}话</el-tag>
             </el-tooltip>
           </el-form-item>
           <el-form-item label="观看状态：" v-if="videoInfo.readStatus >= 0">
@@ -284,6 +284,22 @@ onUnmounted(() => {
 });
 
 /**
+ * 获取安全的标题
+ */
+const getSafeTitle = (data: any) => {
+  if (!data) {
+    return '未知番剧';
+  }
+  if (data.nameCn && data.nameCn.trim() !== '') {
+    return data.nameCn;
+  }
+  if (data.nameOriginal && data.nameOriginal.trim() !== '') {
+    return data.nameOriginal;
+  }
+  return '未知番剧';
+}
+
+/**
  * 创建一个标签
  *
  * @param title 标题
@@ -309,8 +325,8 @@ const loadData = (): void => {
   }
 
   reqCommonFeedback(getOpusMedia(route.params.id), (data: any) => {
-    createTabItem(data.nameCn);
-
+    const safeTitle = getSafeTitle(data);
+    createTabItem(safeTitle);
 
     let baseUrl = window.location.href;
     const origin = store.state.userInfo.origin;
@@ -318,45 +334,54 @@ const loadData = (): void => {
       baseUrl = `${window.location.protocol}//${origin}/${window.location.hash}`
     }
 
-    shareUrl.value = baseUrl + '?nameCn=' + data.nameCn;
+    shareUrl.value = baseUrl + '?nameCn=' + encodeURIComponent(safeTitle);
     loading.value = false;
     videoInfo.value = data;
-    mediaList.value = data.mediaList;
+    
+    const safeMediaList = data.mediaList || [];
+    mediaList.value = safeMediaList;
     editForm.value.readStatus = data.readStatus;
 
-    if (!route.params.num && data.readingNum <= 0) {
-      // 默认播放集数
-      currentNum.value = data.mediaList[0].episodes;
-      player.value.switchVideo({url: getMediaUrl(data.id, data.mediaList[0].episodes, data.mediaList[0].mediaType)});
+    if (!route.params.num && (data.readingNum == null || data.readingNum <= 0)) {
+      // 默认播放集数 - 增加空值保护
+      if (safeMediaList.length > 0 && safeMediaList[0]) {
+        currentNum.value = safeMediaList[0].episodes;
+        player.value.switchVideo({url: getMediaUrl(data.id, safeMediaList[0].episodes, safeMediaList[0].mediaType)});
+      }
     } else {
       // 格式化整形集数
       let currentNumFormat;
       // 如果前缀为0开头，就没必要补0
-      if (!isNaN(parseFloat(data.readingNum)) && isFinite(data.readingNum) && !data.readingNum.startsWith('0')) {
-        currentNumFormat = formatUtil.fillZero(parseInt(data.readingNum));
+      const readingNum = data.readingNum || '';
+      if (!isNaN(parseFloat(readingNum)) && isFinite(readingNum) && !readingNum.startsWith('0')) {
+        currentNumFormat = formatUtil.fillZero(parseInt(readingNum));
       } else {
-        currentNumFormat = data.readingNum;
+        currentNumFormat = readingNum;
       }
       currentNum.value = currentNumFormat;
-      // 历史播放
-      player.value.seek(data.readingTime);
-      let mediaType = findMediaType(data.mediaList, currentNumFormat);
-      if ("UNKNOWN_MEDIA_TYPE" === mediaType) {
-        let mediaName = data.mediaList[0].episodes;
-        let mediaType = data.mediaList[0].mediaType;
+      // 历史播放 - 增加空值保护
+      if (data.readingTime != null) {
+        player.value.seek(data.readingTime);
+      }
+      let mediaType = findMediaType(safeMediaList, currentNumFormat);
+      if ("UNKNOWN_MEDIA_TYPE" === mediaType && safeMediaList.length > 0 && safeMediaList[0]) {
+        let mediaName = safeMediaList[0].episodes;
+        let mediaType = safeMediaList[0].mediaType;
         player.value.switchVideo({url: getMediaUrl(data.id, mediaName, mediaType)});
         currentNum.value = mediaName;
       } else {
         player.value.switchVideo({url: getMediaUrl(data.id, currentNumFormat, mediaType)});
       }
       // 根据集数来自动选择选集风格
-      if (data.mediaList.length >= 13) {
+      if (safeMediaList.length >= 13) {
         epListNewStyle.value = false;
       }
     }
 
-    // 历史播放进度
-    player.value.seek(data.readingTime);
+    // 历史播放进度 - 增加空值保护
+    if (data.readingTime != null) {
+      player.value.seek(data.readingTime);
+    }
   });
 };
 
