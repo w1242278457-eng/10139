@@ -41,6 +41,7 @@ import net.cocotea.elysiananime.properties.EmailSenderProp;
 import net.cocotea.elysiananime.properties.QbittorrentProp;
 import net.cocotea.elysiananime.util.QbApiUtils;
 import net.cocotea.elysiananime.util.ResUtils;
+import net.cocotea.elysiananime.util.TitleUtils;
 import net.cocotea.elysiananime.api.anime.rss.model.MkXmlItem;
 import net.cocotea.elysiananime.api.anime.rss.model.QbInfo;
 import net.cocotea.elysiananime.util.RuleUtils;
@@ -107,18 +108,20 @@ public class MiKanRss {
      * 保存并订阅rss
      */
     public void requestRss(String rssUrl, AniOpus opus) {
-        String dir = resUtils.findASS(2) + opus.getNameCn() + CharConst.LEFT_LINE;
+        String safeFolderName = TitleUtils.getSafeFolderName(opus);
+        String safeDisplayName = TitleUtils.getSafeDisplayTitle(opus);
+        String dir = resUtils.findASS(2) + safeFolderName + CharConst.LEFT_LINE;
         List<RenameInfo> list = getRenames(rssUrl, opus);
 
         for (RenameInfo renameInfo : list) {
-            boolean existRes = resUtils.exist(opus.getNameCn(), renameInfo.getRename());
+            boolean existRes = resUtils.exist(safeFolderName, renameInfo.getRename());
             if (!existRes) {
                 log.info("requestRss >>>>> saveDir={}", dir);
                 String added = qbApiUtils.addNewTorrent(renameInfo.getEnclosureUrl(), dir, renameInfo.getRename());
-                log.info("requestRss >>>>> {}下载请求完成，响应消息：{}", opus.getNameCn(), added);
+                log.info("requestRss >>>>> {}下载请求完成，响应消息：{}", safeDisplayName, added);
             } else {
                 log.warn("requestRss >>>>> 《{}》资源已存在,rename：{},title：{}",
-                        opus.getNameCn(),
+                        safeDisplayName,
                         renameInfo.getRename(),
                         renameInfo.getTitle()
                 );
@@ -166,6 +169,8 @@ public class MiKanRss {
 
     public List<RenameInfo> getRenames(String rssUrl, AniOpus opus) {
         String result;
+        String safeFolderName = TitleUtils.getSafeFolderName(opus);
+        String safeDisplayName = TitleUtils.getSafeDisplayTitle(opus);
 
         String cacheKey = StrUtil.format(RSS_RESULT_CACHE, rssUrl);
         String cacheContent = redisService.get(cacheKey);
@@ -188,8 +193,8 @@ public class MiKanRss {
                 log.warn("解析完成 >>>>> 不是标识资源，不进行下载, title={}, mark={}", title, opus.getRssOnlyMark());
                 continue;
             }
-            if (!resUtils.existDir(opus.getNameCn())) {
-                log.warn("解析完成 >>>>> 目录不存在,opus：{}", opus.getNameCn());
+            if (!resUtils.existDir(safeFolderName)) {
+                log.warn("解析完成 >>>>> 目录不存在,opus：{}", safeDisplayName);
                 continue;
             }
             // 排除的资源
@@ -290,17 +295,18 @@ public class MiKanRss {
         List<AniOpus> aniOpusList = aniOpusService.getRssOpus(RssStatusEnum.SUBSCRIBING.getCode());
         log.info("{}start...opusSize={}", methodName, aniOpusList.size());
         aniOpusList.forEach(opus -> {
-            log.info("{}-------->开始下载", opus.getNameCn());
+            String safeDisplayName = TitleUtils.getSafeDisplayTitle(opus);
+            log.info("{}-------->开始下载", safeDisplayName);
             String rssUrl = opus.getRssUrl();
             try {
                 if (StrUtil.isNotBlank(rssUrl)) {
                     log.info("{}rssUrl: {}", methodName, rssUrl);
                     requestRss(rssUrl, opus);
                 } else {
-                    log.warn("没有订阅地址, opus={}", opus);
+                    log.warn("没有订阅地址, opus={}", safeDisplayName);
                 }
             } catch (Exception e) {
-                log.error("下载出现异常，作品是:{}, 堆栈信息:{}", opus.getNameCn(), e.getMessage());
+                log.error("下载出现异常，作品是:{}, 堆栈信息:{}", safeDisplayName, e.getMessage());
             } finally {
                 ThreadUtil.sleep(3000L);
             }
@@ -327,9 +333,12 @@ public class MiKanRss {
         if (StrUtil.isNotBlank(aniRssDTO.getRssExcludeRes())) {
             opus.setRssExcludeRes(aniRssDTO.getRssExcludeRes());
         }
-        // 创建订阅资源目录
-        String path = resUtils.findASS(2) + opus.getNameCn();
+        // 创建订阅资源目录 - 使用安全的文件夹名
+        String safeFolderName = TitleUtils.getSafeFolderName(opus);
+        String safeDisplayName = TitleUtils.getSafeDisplayTitle(opus);
+        String path = resUtils.findASS(2) + safeFolderName;
         log.info(baseMsg.concat("path={}"), path);
+        log.info(baseMsg.concat("作品名称：{}"), safeDisplayName);
         FileUtil.mkdir(path);
         // 重新刷新一下rss订阅
         if (StrUtil.isNotBlank(opus.getRssUrl())) {
@@ -401,8 +410,11 @@ public class MiKanRss {
     }
 
     private void doNotify(AniOpus opus, File targetFile) throws BusinessException {
+        String safeDisplayName = TitleUtils.getSafeDisplayTitle(opus);
+        String nameOriginal = Opt.ofNullable(opus.getNameOriginal()).orElse("");
+
         SysNotifyAddDTO sysNotifyAddDTO = new SysNotifyAddDTO()
-                .setTitle("【" + opus.getNameCn() + "】更新啦~~~")
+                .setTitle("【" + safeDisplayName + "】更新啦~~~")
                 .setMemo("资源名：" + targetFile.getName())
                 .setJumpUrl(String.valueOf(opus.getId()))
                 .setNotifyTime(DateUtil.date().toTimestamp())
@@ -420,13 +432,13 @@ public class MiKanRss {
         List<String> emails = aniUserOpusService.findFollowsEmail(opus.getId());
         String emailHtml = String.format(
                 "    <div>" +
-                "        <p>中文名：" + opus.getNameCn() + "</p>" +
-                "        <p>原名：" + opus.getNameOriginal() + "</p>" +
+                "        <p>中文名：" + safeDisplayName + "</p>" +
+                "        <p>原名：" + nameOriginal + "</p>" +
                 "        <p>资源名称：" + targetFile.getName() + "</p>" +
                 "        <a href=\"%s/#/anime/video/" + opus.getId() + "/1/1\">点我前往ElysianAnime追番~~~</a>\n" +
                 "    </div>", defaultProp.getWebUrl()
         );
-        String emailTitle = "ElysianAnime：你追的番剧更新了~~~【" + opus.getNameCn() + "】";
+        String emailTitle = "ElysianAnime：你追的番剧更新了~~~【" + safeDisplayName + "】";
         MailAccount mailAccount = new MailAccount()
                 .setUser(emailSenderProp.getUser())
                 .setFrom(emailSenderProp.getFrom())
@@ -461,14 +473,22 @@ public class MiKanRss {
                     qbApiUtils.delete(info.getHash());
                     continue;
                 }
+                
+                String folderName = FileUtil.file(info.getSavePath()).getName();
+                log.info("doRenameBtV2 >>>>> folderName: {}", folderName);
+                
                 // 用qb工具重命名操作（做种的时候qb占用资源没法外部操作）
                 String relativePath = StrUtil.replace(info.getContentPath(), info.getSavePath() + fileSeparator, "");
                 String msg = qbApiUtils.renameFile(info.getHash(), info.getName(), relativePath);
                 log.info("doRenameBtV2 >>>>> call qb renameFile api, msg: {}", msg);
-                // 通知
-                String opusName = FileUtil.file(info.getSavePath()).getName();
-                AniOpus aniOpus = aniOpusService.loadByNameCn(opusName);
-                doNotifyCatchEx(aniOpus, file);
+                
+                // 查找对应的番剧记录
+                AniOpus aniOpus = findOpusByFolderName(folderName);
+                if (aniOpus != null) {
+                    doNotifyCatchEx(aniOpus, file);
+                } else {
+                    log.warn("doRenameBtV2 >>>>> 未找到对应的番剧记录，folderName: {}", folderName);
+                }
 
             } catch (Exception ex) {
                 log.error("doRenameBtV2 >>>>> 重命名失败，作品：{}，errorMsg：{}", info.getName(), ex.getMessage(), ex);
@@ -477,22 +497,92 @@ public class MiKanRss {
     }
 
     /**
+     * 根据目录名查找对应的番剧记录
+     * 目录名格式：{清洗后的标题}_{ID} 或 旧格式 {nameCn}
+     *
+     * @param folderName 目录名
+     * @return 对应的番剧记录，如果找不到则返回null
+     */
+    private AniOpus findOpusByFolderName(String folderName) {
+        if (StrUtil.isBlank(folderName)) {
+            log.warn("findOpusByFolderName >>>>> folderName is blank");
+            return null;
+        }
+
+        // 1. 优先尝试从目录名中提取 ID（新格式：标题_ID）
+        BigInteger opusId = TitleUtils.extractIdFromFolderName(folderName);
+        if (opusId != null) {
+            try {
+                AniOpus opus = aniOpusService.loadById(opusId);
+                if (opus != null) {
+                    log.info("findOpusByFolderName >>>>> 通过ID找到作品: id={}, title={}", 
+                            opusId, TitleUtils.getSafeDisplayTitle(opus));
+                    return opus;
+                }
+            } catch (BusinessException e) {
+                log.warn("findOpusByFolderName >>>>> 通过ID查询失败: id={}, msg={}", opusId, e.getMessage());
+            }
+        }
+
+        // 2. 尝试用完整目录名作为 nameCn 查询（兼容旧数据）
+        try {
+            AniOpus opus = aniOpusService.loadByNameCn(folderName);
+            if (opus != null) {
+                log.info("findOpusByFolderName >>>>> 通过nameCn找到作品: folderName={}", folderName);
+                return opus;
+            }
+        } catch (BusinessException e) {
+            log.debug("findOpusByFolderName >>>>> 通过nameCn查询失败: folderName={}, msg={}", folderName, e.getMessage());
+        }
+
+        // 3. 尝试从目录名中移除 ID 后缀后再查询
+        if (opusId != null) {
+            int lastUnderscore = folderName.lastIndexOf('_');
+            if (lastUnderscore > 0) {
+                String nameWithoutId = folderName.substring(0, lastUnderscore);
+                if (StrUtil.isNotBlank(nameWithoutId)) {
+                    try {
+                        AniOpus opus = aniOpusService.loadByNameCn(nameWithoutId);
+                        if (opus != null) {
+                            log.info("findOpusByFolderName >>>>> 通过移除ID后的nameCn找到作品: nameWithoutId={}", nameWithoutId);
+                            return opus;
+                        }
+                    } catch (BusinessException e) {
+                        log.debug("findOpusByFolderName >>>>> 通过移除ID后的nameCn查询失败: nameWithoutId={}", nameWithoutId);
+                    }
+                }
+            }
+        }
+
+        log.warn("findOpusByFolderName >>>>> 所有查询方式都失败，folderName: {}", folderName);
+        return null;
+    }
+
+    /**
      * 更新已订阅完成的作品
      */
     public void doCloseSubscribe() {
         aniOpusService.getRssOpus(RssStatusEnum.SUBSCRIBING.getCode())
                 .forEach(aniOpus -> {
-                    String folder = resUtils.findMediaDir(aniOpus.getNameCn());
+                    String safeFolderName = TitleUtils.getSafeFolderName(aniOpus);
+                    String safeDisplayName = TitleUtils.getSafeDisplayTitle(aniOpus);
+                    String folder = resUtils.findMediaDir(safeFolderName);
                     File[] files = FileUtil.ls(folder);
                     if (files == null) {
-                        log.warn("doCloseSubscribe >>> files is null");
+                        log.warn("doCloseSubscribe >>> files is null, opus: {}", safeDisplayName);
                         return;
                     }
 
                     Map<String, List<AniVideoVO.Media>> medias = aniOpusService.getMedias(files);
                     List<AniVideoVO.Media> mediaList = medias.get("mediaList");
-                    boolean equalled = ObjUtil.equal(String.valueOf(mediaList.size()), aniOpus.getEpisodes());
-                    log.info("doCloseSubscribe >>> [{}]files: {}/{}, flag: {}", aniOpus.getNameCn(), files.length, aniOpus.getEpisodes(), equalled);
+                    
+                    int mediaCount = 0;
+                    if (mediaList != null) {
+                        mediaCount = mediaList.size();
+                    }
+                    
+                    boolean equalled = ObjUtil.equal(String.valueOf(mediaCount), aniOpus.getEpisodes());
+                    log.info("doCloseSubscribe >>> [{}]files: {}/{}, flag: {}", safeDisplayName, files.length, aniOpus.getEpisodes(), equalled);
 
                     if (equalled) {
                         AniOpus updatePO = new AniOpus().setId(aniOpus.getId())
@@ -529,7 +619,9 @@ public class MiKanRss {
         AniOpus aniOpus = aniOpusService.loadById(new BigInteger(opusTorrentDTO.getOpusId()));
         Assert.isFalse(aniOpus == null, () -> new BusinessException("找不到这个作品"));
 
-        String mediaDir = resUtils.findMediaDir(aniOpus.getNameCn());
+        String safeFolderName = TitleUtils.getSafeFolderName(aniOpus);
+        String safeDisplayName = TitleUtils.getSafeDisplayTitle(aniOpus);
+        String mediaDir = resUtils.findMediaDir(safeFolderName);
         if (!FileUtil.exist(mediaDir)) {
             FileUtil.mkdir(mediaDir);
         }
@@ -537,8 +629,8 @@ public class MiKanRss {
         if (StrUtil.isNotBlank(opusTorrentDTO.getFileType())) {
             String rename = Opt.ofNullable(opusTorrentDTO.getEpisodes())
                     .map(String::valueOf)
-                    .orElseGet(() -> aniOpus.getNameCn() + "_RES");
-            rename += rename + "." + opusTorrentDTO.getFileType();
+                    .orElseGet(() -> safeDisplayName + "_RES");
+            rename = rename + "." + opusTorrentDTO.getFileType();
             return qbApiUtils.addNewTorrent(opusTorrentDTO.getTorrentUrl(), mediaDir, rename);
         }
 

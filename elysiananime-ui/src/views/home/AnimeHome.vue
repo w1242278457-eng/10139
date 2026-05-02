@@ -42,12 +42,12 @@
               <el-col :span="24" class="a-tcb-infogroup" @click="onOpenDetail(anime.detailInfoUrl)">
                 <p class="a-tcb-info-name"
                    :style="anime.hasResource ? 'color: #F56C6C' : ''"
-                   :title="anime.nameCn">
-                  {{ anime.nameCn }}
+                   :title="getSafeTitle(anime)">
+                  {{ getSafeTitle(anime) }}
                 </p>
                 <!-- 效果例如：已观看至第03集·每周三更新 -->
                 <p style="font-size: 0.6rem; padding-top: 2px; color: #999;" @click="onOpenDetail(anime.detailInfoUrl)">
-                  {{ getCurrentReading(anime) }} · {{isOverSeason(anime.launchStart) ? `每${anime.deliveryWeek}更新`: `${formatDateMonth(anime.launchStart)}`}}
+                  {{ getCurrentReading(anime) }} · {{isOverSeason(anime.launchStart) ? `每${anime.deliveryWeek || '-'}更新`: `${formatDateMonth(anime.launchStart) || '-'}`}}
                 </p>
               </el-col>
             </el-row>
@@ -287,10 +287,30 @@ const onMultipleConditionsChange = (searchObj: any) => {
   loadTableData();
 }
 
+const getSafeTitle = (anime: any) => {
+  if (!anime) {
+    return '未知番剧';
+  }
+  if (anime.nameCn && anime.nameCn.trim() !== '') {
+    return anime.nameCn;
+  }
+  if (anime.nameOriginal && anime.nameOriginal.trim() !== '') {
+    return anime.nameOriginal;
+  }
+  return '未知番剧';
+}
+
 const getProgressPercent = (anime: any) => {
   let percent = 0;
-  let readingTime = parseInt(anime.readingTime);
-  let totalTime = parseInt(anime.totalTime);
+  let readingTime = parseInt(anime?.readingTime ?? '0');
+  let totalTime = parseInt(anime?.totalTime ?? '0');
+
+  if (isNaN(readingTime)) {
+    readingTime = 0;
+  }
+  if (isNaN(totalTime) || totalTime <= 0) {
+    totalTime = 1;
+  }
 
   if (readingTime > totalTime) {
     percent = 0;
@@ -303,11 +323,14 @@ const getProgressPercent = (anime: any) => {
     }
   }
 
-  console.debug(`${anime.nameCn} >>> readingTime:${anime.readingTime},totalTime:${anime.totalTime}, percent:${percent}`);
+  console.debug(`${getSafeTitle(anime)} >>> readingTime:${anime?.readingTime},totalTime:${anime?.totalTime}, percent:${percent}`);
   return percent;
 }
 
 const getCurrentReading = (anime: any) => {
+  if (!anime) {
+    return '从未观看';
+  }
   if (anime.readingNum > 0) {
     return `已观看至第${formatUtil.fillZero(anime.readingNum)}集`
   }

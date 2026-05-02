@@ -36,6 +36,7 @@ import net.cocotea.elysiananime.common.model.FileInfo;
 import net.cocotea.elysiananime.properties.FileProp;
 import net.cocotea.elysiananime.util.LoginUtils;
 import net.cocotea.elysiananime.util.ResUtils;
+import net.cocotea.elysiananime.util.TitleUtils;
 import org.noear.solon.annotation.Component;
 import org.noear.solon.annotation.Inject;
 import org.noear.solon.data.annotation.Tran;
@@ -113,7 +114,8 @@ public class AniOpusServiceImpl implements AniOpusService {
         mapDTO.put("loginId", loginId);
         Page<AniOpusHomeVO> page = lightDao.findPage(ApiPage.create(homeDTO), "ani_opus_listByUser", mapDTO, AniOpusHomeVO.class);
         for (AniOpusHomeVO row : page.getRows()) {
-            String folder = resUtils.findMediaDir(row.getNameCn());
+            String safeFolderName = TitleUtils.getSafeFolderName(row.getNameCn(), row.getNameOriginal(), row.getId());
+            String folder = resUtils.findMediaDir(safeFolderName);
             if (row.getTotalTime() == null) {
                 row.setTotalTime(BigInteger.ONE);
             }
@@ -146,7 +148,7 @@ public class AniOpusServiceImpl implements AniOpusService {
 
                 row.setDownloadNum(mediaList.size());
             } catch (Exception ex) {
-                log.error("listByUser >>> error!", ex);
+                log.error("listByUser >>> error, opus: {}", TitleUtils.getSafeDisplayTitle(row.getNameCn(), row.getNameOriginal()), ex);
                 row.setDownloadNum(0);
             }
         }
@@ -213,8 +215,9 @@ public class AniOpusServiceImpl implements AniOpusService {
             vo.setIsShare(IsEnum.N.getCode());
         }
         vo.setUserId(userOpus.getUserId());
-        // 浏览本地资源
-        String folder = resUtils.findMediaDir(aniOpus.getNameCn());
+        // 浏览本地资源 - 使用安全的文件夹名
+        String safeFolderName = TitleUtils.getSafeFolderName(aniOpus);
+        String folder = resUtils.findMediaDir(safeFolderName);
         List<AniVideoVO.Media> medias = Collections.emptyList();
 
         Map<String, List<AniVideoVO.Media>> mediasMap = null;
@@ -223,14 +226,21 @@ public class AniOpusServiceImpl implements AniOpusService {
             mediasMap = getMedias(files);
             medias = mediasMap.get("mediaList");
         }
-        List<AniVideoVO.Media> mediaList = medias
-                .stream()
-                .sorted(Comparator.comparing(i -> Double.parseDouble(i.getEpisodes())))
-                .collect(Collectors.toList());
+        List<AniVideoVO.Media> mediaList = new ArrayList<>();
+        if (medias != null && !medias.isEmpty()) {
+            mediaList = medias
+                    .stream()
+                    .filter(m -> m != null && NumberUtil.isNumber(m.getEpisodes()))
+                    .sorted(Comparator.comparing(i -> Double.parseDouble(i.getEpisodes())))
+                    .collect(Collectors.toList());
+        }
 
         // 合并集数
         if (mediasMap != null) {
-            medias.addAll(mediasMap.get("noSortMediaList"));
+            List<AniVideoVO.Media> noSortMediaList = mediasMap.get("noSortMediaList");
+            if (noSortMediaList != null) {
+                medias.addAll(noSortMediaList);
+            }
         }
 
         vo.setMediaList(mediaList);
@@ -285,7 +295,11 @@ public class AniOpusServiceImpl implements AniOpusService {
     public void autoDiscoverResource() {
         for (String opusDir : resUtils.findOpusASS()) {
             File allOpusDirFile = FileUtil.file(opusDir);
-            for (File opusDirFile : Objects.requireNonNull(allOpusDirFile.listFiles())) {
+            File[] dirFiles = allOpusDirFile.listFiles();
+            if (dirFiles == null) {
+                continue;
+            }
+            for (File opusDirFile : dirFiles) {
                 String opusName = opusDirFile.getName();
                 File[] files = opusDirFile.listFiles();
                 if (files == null) {
@@ -293,7 +307,7 @@ public class AniOpusServiceImpl implements AniOpusService {
                 }
                 Map<String, List<AniVideoVO.Media>> medias = getMedias(files);
                 List<AniVideoVO.Media> mediaList = medias.get("mediaList");
-                if (mediaList.isEmpty()) {
+                if (mediaList == null || mediaList.isEmpty()) {
                     continue;
                 }
                 Map<String, Object> map = MapUtil.newHashMap(1);
@@ -309,9 +323,10 @@ public class AniOpusServiceImpl implements AniOpusService {
                         .setHasResource(IsEnum.Y.getCode());
                 lightDao.update(updateOpus);
                 log.info("autoDiscoverResource >>> 更新资源状态值[{}]", updateOpus);
-                // 发送通知
+                // 发送通知 - 使用安全的显示标题
+                String safeDisplayName = TitleUtils.getSafeDisplayTitle(aniOpus);
                 SysNotifyAddDTO sysNotifyAddDTO = new SysNotifyAddDTO().setNotifyType(NotifyConst.OPUS_UPDATE)
-                        .setTitle("发现资源《" + aniOpus.getNameCn() + "》")
+                        .setTitle("发现资源《" + safeDisplayName + "》")
                         .setMemo(StrUtil.format("""
                                 资源数量为{}
                                 """, mediaList.size()))
@@ -322,7 +337,7 @@ public class AniOpusServiceImpl implements AniOpusService {
                 try {
                     sysNotifyService.addNotify(sysNotifyAddDTO);
                 } catch (Exception ex) {
-                    log.error("autoDiscoverResource >>> error,msg:{}", ex.getMessage());
+                    log.error("autoDiscoverResource >>> error, opus: {}, msg:{}", safeDisplayName, ex.getMessage());
                 }
             }
         }
@@ -338,10 +353,12 @@ public class AniOpusServiceImpl implements AniOpusService {
     @Override
     public FileInfo uploadRes(BigInteger opusId, String filename) throws BusinessException {
         AniOpus opus = lightDao.load(new AniOpus().setId(opusId));
-        FileInfo fileInfo = resUtils.saveRes(opus.getNameCn(), filename);
-        // 发送系统通知
+        String safeFolderName = TitleUtils.getSafeFolderName(opus);
+        String safeDisplayName = TitleUtils.getSafeDisplayTitle(opus);
+        FileInfo fileInfo = resUtils.saveRes(safeFolderName, filename);
+        // 发送系统通知 - 使用安全的显示标题
         SysNotifyAddDTO sysNotifyAddDTO = new SysNotifyAddDTO()
-                .setTitle("【" + opus.getNameCn() + "】更新啦~~~")
+                .setTitle("【" + safeDisplayName + "】更新啦~~~")
                 .setMemo("资源名：" + fileInfo.getFileName())
                 .setJumpUrl(String.valueOf(opus.getId()))
                 .setNotifyTime(DateUtil.date().toTimestamp())
@@ -359,7 +376,8 @@ public class AniOpusServiceImpl implements AniOpusService {
             throw new BusinessException("作品不存在");
         }
 
-        File resource = resUtils.findResource(aniOpus.getNameCn(), resName);
+        String safeFolderName = TitleUtils.getSafeFolderName(aniOpus);
+        File resource = resUtils.findResource(safeFolderName, resName);
         if (resource == null) {
             throw new BusinessException("资源不存在");
         }
@@ -370,7 +388,7 @@ public class AniOpusServiceImpl implements AniOpusService {
 
         if (resource.isDirectory()) {
             File[] files = FileUtil.ls(resource.getPath());
-            if (files.length == 0) {
+            if (files == null || files.length == 0) {
                 throw new BusinessException("文件不存在");
             }
             return files[0];
